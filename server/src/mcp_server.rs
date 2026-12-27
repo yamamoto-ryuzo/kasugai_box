@@ -78,7 +78,7 @@ fn tools_definition() -> Value {
             }
         },
         {
-            "name": "photos_process",
+            "name": "box_photos_process",
             "description": "Box フォルダ内の画像のサーバー側埋め込みメタデータから緯度経度・撮影日を取得し CSV/GeoJSON を出力するジョブを開始します。job_status で進捗を確認してください。",
             "inputSchema": {
                 "type": "object",
@@ -90,7 +90,7 @@ fn tools_definition() -> Value {
             }
         },
         {
-            "name": "job_status",
+            "name": "box_job_status",
             "description": "photos_process などの長時間ジョブの進捗・結果を取得します。",
             "inputSchema": {
                 "type": "object",
@@ -99,12 +99,140 @@ fn tools_definition() -> Value {
                 },
                 "required": ["job_id"]
             }
+        },
+        {
+            "name": "box_job_cancel",
+            "description": "実行中の長時間ジョブをキャンセルします。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "job_id": { "type": "string" }
+                },
+                "required": ["job_id"]
+            }
+        },
+        {
+            "name": "box_server_info",
+            "description": "kasugai_box のバージョン、API/MCP エンドポイント、認証・設定・ジョブ API の場所を取得します。",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
+            "name": "box_server_status",
+            "description": "kasugai_box API サーバーの稼働状態・バージョン・ポートを取得します。",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
+            "name": "box_server_stop",
+            "description": "kasugai_box API サーバーを graceful shutdown します。",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
+            "name": "box_server_restart",
+            "description": "kasugai_box API サーバーを再起動します。レスポンス後に現在のプロセスは終了し、新しいプロセスが起動します。",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
+            "name": "box_rest_request",
+            "description": "kasugai_box の公開 REST API を実行します。path は同一サーバー内の / 始まりのパスのみ指定できます。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "method": { "type": "string", "enum": ["GET", "POST"], "description": "HTTP メソッド（既定 GET）" },
+                    "path": { "type": "string", "description": "/api/v1/server/status や /api/v1/config など、同一サーバー内のパス" },
+                    "body": { "description": "POST JSON ボディ" },
+                    "query": { "type": "object", "description": "URL クエリ" }
+                },
+                "required": ["path"]
+            }
         }
     ])
 }
 
-async fn call_tool(state: &Arc<AppState>, name: &str, args: &Value) -> Result<String, String> {
+fn validate_local_path(path: &str) -> Result<(), String> {
+    if !path.starts_with('/') || path.starts_with("//") || path.contains("://") {
+        return Err("path は同一サーバー内の / 始まりのパスを指定してください".into());
+    }
+    Ok(())
+}
+
+async fn rest_request(state: &Arc<AppState>, args: &Value) -> Result<String, String> {
+    let method = args
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or("GET")
+        .to_ascii_uppercase();
+    if method != "GET" && method != "POST" {
+        return Err("method には GET または POST を指定してください".into());
+    }
+    let path = args
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or("path は必須です")?;
+    validate_local_path(path)?;
+
+    let url = format!("http://127.0.0.1:{}{}", state.port, path);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut request = client.request(
+        if method == "POST" {
+            reqwest::Method::POST
+        } else {
+            reqwest::Method::GET
+        },
+        url,
+    );
+    if let Some(query) = args.get("query").and_then(Value::as_object) {
+        let pairs: Vec<(String, String)> = query
+            .iter()
+            .map(|(k, v)| {
+                let value = match v {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                (k.clone(), value)
+            })
+            .collect();
+        request = request.query(&pairs);
+    }
+    if let Some(body) = args.get("body") {
+        if method != "POST" {
+            return Err("body を指定するときは method=POST にしてください".into());
+        }
+        request = request.json(body);
+    } else if method == "POST" {
+        request = request.json(&json!({}));
+    }
+
+    let response = request.send().await.map_err(|e| e.to_string())?;
+    let status = response.status().as_u16();
+    let text = response.text().await.map_err(|e| e.to_string())?;
+    let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+    serde_json::to_string_pretty(&json!({ "status": status, "body": body }))
+        .map_err(|e| e.to_string())
+}
+
+/// `box_<操作>` 規約の公開名を内部（旧）名へ写像する。
+/// tools/list では `box_` 接頭の正規名だけを公開し、旧名での呼び出しも受理する
+/// （破壊的変更を避ける段階的移行）
+fn resolve_tool_alias(name: &str) -> &str {
     match name {
+        "box_photos_process" => "photos_process",
+        "box_job_status" => "job_status",
+        "box_job_cancel" => "job_cancel",
+        "box_server_info" => "server_info",
+        "box_server_status" => "server_status",
+        "box_server_stop" => "server_stop",
+        "box_server_restart" => "server_restart",
+        "box_rest_request" => "rest_request",
+        // 旧名および従来から box_ 接頭のツール名はそのまま通す
+        other => other,
+    }
+}
+
+async fn call_tool(state: &Arc<AppState>, name: &str, args: &Value) -> Result<String, String> {
+    match resolve_tool_alias(name) {
         "box_whoami" => {
             let mut config = load_config();
             let token = ensure_access_token(&mut config).await.map_err(|e| e.to_string())?;
@@ -175,6 +303,37 @@ async fn call_tool(state: &Arc<AppState>, name: &str, args: &Value) -> Result<St
             let job = state.jobs.get(job_id).ok_or("ジョブが見つかりません")?;
             serde_json::to_string_pretty(&job).map_err(|e| e.to_string())
         }
+        "job_cancel" => {
+            let job_id = args.get("job_id").and_then(Value::as_str).ok_or("job_id は必須です")?;
+            rest_request(state, &json!({
+                "method": "POST",
+                "path": format!("/api/v1/jobs/{}/cancel", job_id)
+            })).await
+        }
+        "server_info" => serde_json::to_string_pretty(&json!({
+            "name": "kasugai_box",
+            "version": env!("CARGO_PKG_VERSION"),
+            "apiBase": format!("http://127.0.0.1:{}/api/v1", state.port),
+            "mcp": format!("http://127.0.0.1:{}/mcp", state.port),
+            "ui": format!("http://127.0.0.1:{}/ui", state.port),
+            "notes": [
+                "box_rest_request を使うと認証・設定・更新・ジョブなど公開 REST API を個別ツール化なしに実行できる",
+                "Box 認証が必要な API は先に REST の auth 系エンドポイントでログインまたは developer token を設定する",
+                "ツール名は box_<操作> 規約。旧名（接頭辞なし）も引き続き呼び出せます"
+            ]
+        }))
+        .map_err(|e| e.to_string()),
+        "server_status" => {
+            rest_request(state, &json!({ "method": "GET", "path": "/api/v1/server/status" })).await
+        }
+        "server_restart" => {
+            rest_request(state, &json!({ "method": "POST", "path": "/api/v1/server/restart" })).await
+        }
+        "server_stop" => {
+            state.shutdown.notify_one();
+            Ok(json!({ "message": "kasugai_box を停止します" }).to_string())
+        }
+        "rest_request" => rest_request(state, args).await,
         _ => Err(format!("未知のツールです: {}", name)),
     }
 }
@@ -214,5 +373,58 @@ pub async fn handle(State(state): State<Arc<AppState>>, Json(body): Json<Value>)
             }
         }
         _ => rpc_error(id, -32601, &format!("Method not found: {}", method)).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tools_include_rest_bridge_and_server_operations() {
+        let tools = tools_definition();
+        let names: Vec<&str> = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+            .collect();
+        for expected in [
+            "box_whoami",
+            "box_search",
+            "box_photos_process",
+            "box_job_status",
+            "box_job_cancel",
+            "box_server_info",
+            "box_server_status",
+            "box_server_restart",
+            "box_server_stop",
+            "box_rest_request",
+        ] {
+            assert!(names.contains(&expected), "missing tool: {}", expected);
+        }
+        // 全ツールが app_<操作> 規約（snake_case + box_ 接頭）に従う
+        for n in &names {
+            assert!(n.starts_with("box_"), "non-conforming tool name: {}", n);
+        }
+    }
+
+    #[test]
+    fn tool_aliases_resolve_legacy_and_canonical_names() {
+        assert_eq!(resolve_tool_alias("box_job_status"), "job_status");
+        assert_eq!(resolve_tool_alias("box_rest_request"), "rest_request");
+        // 旧名はそのまま通る
+        assert_eq!(resolve_tool_alias("job_status"), "job_status");
+        // 従来から box_ 接頭のツール名もそのまま
+        assert_eq!(resolve_tool_alias("box_whoami"), "box_whoami");
+        // 未知名は変換しない（呼び出し側で「未知のツール」になる）
+        assert_eq!(resolve_tool_alias("box_nope"), "box_nope");
+    }
+
+    #[test]
+    fn local_path_validation_rejects_external_urls() {
+        assert!(validate_local_path("/api/v1/server/status").is_ok());
+        assert!(validate_local_path("https://example.com/api").is_err());
+        assert!(validate_local_path("//example.com/api").is_err());
     }
 }

@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- 外部 AI 制御の MCP ツールを拡張：ジョブ状態/キャンセル、サーバー状態/停止/再起動、将来の REST 追加に追従する loopback 限定 `rest_request` を追加し、`scripts/test_mcp.py` で実プロセス疎通を検証可能にした
 - 位置情報を持たない画像のフォールバック推定：ファイル名中の「緯度_経度」表記（例 `IMG_20260101_35.12_139.45.jpg`）から位置を、`YYYYMMDD`/`YYYYMMDD_HHMMSS` から撮影日時を推定。由来は `locationSource`/`dateSource`（`metadata`/`fallback: filename`/`fallback: file-created`）で判別可能
 - 撮影日時が EXIF・ファイル名の双方で得られない場合、Box の `content_created_at` を `fallback: file-created` として使用
 - 処理対象拡張子を拡大（heif/png/gif/bmp/webp/dng/cr2/cr3/nef/arw/orf/rw2 を追加）

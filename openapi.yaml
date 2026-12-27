@@ -325,7 +325,8 @@ paths:
       description: >-
         initialize / tools/list / tools/call / ping に対応。
         公開ツール: box_whoami, box_search, box_list_folder, box_create_shared_link,
-        photos_process（ジョブ開始）, job_status。
+        box_photos_process（ジョブ開始）, box_job_status ほか box_<操作> 規約の全ツール。
+        旧名（接頭辞なし）での tools/call も受理します。
       operationId: mcp
       requestBody:
         required: true

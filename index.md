@@ -33,6 +33,8 @@ Box フォルダ内の画像を再帰的に走査し、緯度・経度・撮影�
 
 外部 MCP サーバーに接続し、ツール一覧の取得・実行ができます。設定は「管理」タブの「設定」で行います。
 
+kasugai_box 自身も `POST /mcp` で MCP サーバーを提供します。`box_whoami` / `box_search` / `box_list_folder` / `box_create_shared_link` / `box_photos_process` / `box_job_status` / `box_job_cancel` / `box_server_info` / `box_server_status` / `box_server_restart` / `box_server_stop` / `box_rest_request` を外部 AI から呼び出せます。`box_rest_request` は同一サーバー内の `/` 始まり REST パスだけを受け付ける汎用ブリッジです。ツール名は `box_<操作>` 規約で、旧名（接頭辞なし）での呼び出しも受理します。
+
 ### APIヘルプ
 
 REST API / MCP の仕様と例を確認できます。完全な仕様は [openapi.yaml](./openapi.yaml) を参照してください。
@@ -102,7 +104,7 @@ KASUGAI 側の設定でサイドカー URL に `http://127.0.0.1:8410` を指定
 | 出力フォルダを開く | `POST /api/v1/open-folder` |
 | Box API チャット | `POST /api/v1/box/chat` |
 | 外部 MCP ツール操作 | `GET /api/v1/mcp-client/tools`, `POST /api/v1/mcp-client/call` |
-| サイドカー起動 | `POST /api/v1/server/restart` |
+| サイドカー再起動 | `POST /api/v1/server/restart` |
 | AI エージェント用 MCP | `POST /mcp` |
 
 ---

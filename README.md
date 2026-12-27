@@ -14,6 +14,12 @@ Box フォルダ内の画像を一覧し、Box サーバー側の埋め込みメ
 - [CHANGELOG.md](./CHANGELOG.md) — リリース履歴
 - [openapi.yaml](./openapi.yaml) — REST API / MCP 仕様
 
+## 外部 AI 制御
+
+`POST /mcp`（既定 `http://127.0.0.1:8410/mcp`）で MCP / JSON-RPC 2.0 を提供します。Box 写真処理や Box API チャットに加え、ジョブ状態/キャンセル、サーバー状態/停止/再起動、将来の REST 追加に追従する loopback 限定 `box_rest_request` を外部 AI から呼び出せます。ツール名は `box_<操作>` 規約で、旧名（接頭辞なし）での呼び出しも受理します。
+
+実プロセス疎通テストは `python scripts/test_mcp.py` で実行できます。
+
 ## ライセンス
 
 - `kasugai_box` 本体: [MIT License](./LICENSE)
